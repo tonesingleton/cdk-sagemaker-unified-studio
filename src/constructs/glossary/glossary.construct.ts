@@ -1,5 +1,6 @@
-import { Stack, Token, Validations, aws_iam as iam, aws_lambda as lambda_, custom_resources as cr } from 'aws-cdk-lib';
+import { Token } from 'aws-cdk-lib';
 import { Construct } from 'constructs';
+import { DataZoneApiCall } from '../datazone-api-call';
 import type { GlossaryAttributes, GlossaryProps, IGlossary } from './glossary.interface';
 
 const DOMAIN_ID_PATTERN = /^dzd[-_][a-zA-Z0-9_-]{1,36}$/;
@@ -10,8 +11,8 @@ const MAX_DESCRIPTION_LENGTH = 4096;
 /**
  * A DataZone business glossary for catalog standardization.
  *
- * There is no CloudFormation resource type for DataZone glossaries, so this
- * construct uses `AwsCustomResource` to call the DataZone API directly
+ * There is no CloudFormation resource type for DataZone glossaries, so this construct
+ * uses `AwsCustomResource` to call the DataZone API directly
  * (CreateGlossary / UpdateGlossary / DeleteGlossary).
  *
  * @see https://docs.aws.amazon.com/sagemaker-unified-studio/latest/userguide/create-maintain-business-glossary.html
@@ -53,73 +54,38 @@ export class Glossary extends Construct implements IGlossary {
       );
     }
 
-    const glossary = new cr.AwsCustomResource(this, 'Resource', {
+    const sharedParams = {
+      domainIdentifier: props.domainIdentifier,
+      owningProjectIdentifier: props.owningProjectIdentifier,
+      name: props.name,
+      description: props.description,
+      status: props.status,
+    };
+
+    const glossary = new DataZoneApiCall(this, 'Resource', {
+      role: props.datazoneApiRole,
       onCreate: {
-        service: '@aws-sdk/client-datazone',
         action: 'CreateGlossary',
-        parameters: {
-          domainIdentifier: props.domainIdentifier,
-          name: props.name,
-          owningProjectIdentifier: props.owningProjectIdentifier,
-          description: props.description,
-          status: props.status,
-        },
-        physicalResourceId: cr.PhysicalResourceId.fromResponse('id'),
-        assumedRoleArn: props.executionRoleArn,
+        parameters: sharedParams,
+        physicalResourceIdFromResponsePath: 'id',
       },
       onUpdate: {
-        service: '@aws-sdk/client-datazone',
         action: 'UpdateGlossary',
         parameters: {
-          domainIdentifier: props.domainIdentifier,
-          identifier: new cr.PhysicalResourceIdReference(),
-          name: props.name,
-          description: props.description,
-          status: props.status,
+          ...sharedParams,
+          identifier: DataZoneApiCall.PHYSICAL_RESOURCE_ID,
         },
-        physicalResourceId: cr.PhysicalResourceId.fromResponse('id'),
-        assumedRoleArn: props.executionRoleArn,
+        physicalResourceIdFromResponsePath: 'id',
       },
       onDelete: {
-        service: '@aws-sdk/client-datazone',
         action: 'DeleteGlossary',
         parameters: {
           domainIdentifier: props.domainIdentifier,
-          identifier: new cr.PhysicalResourceIdReference(),
+          identifier: DataZoneApiCall.PHYSICAL_RESOURCE_ID,
         },
         ignoreErrorCodesMatching: 'ResourceNotFoundException',
-        assumedRoleArn: props.executionRoleArn,
       },
-      policy: cr.AwsCustomResourcePolicy.fromStatements([
-        new iam.PolicyStatement({
-          actions: ['sts:AssumeRole'],
-          resources: [props.executionRoleArn],
-        }),
-      ]),
     });
-
-    Validations.of(glossary).acknowledge({
-      id: 'AwsSolutions-IAM5',
-      reason: 'Glossary CRUD actions are scoped to the specific DataZone domain.',
-    });
-
-    // AwsCustomResource singleton Lambda suppressions
-    const stack = Stack.of(this);
-    for (const child of stack.node.children) {
-      if (child instanceof lambda_.Function && child.node.id.startsWith('AWS')) {
-        Validations.of(child).acknowledge(
-          {
-            id: 'AwsSolutions-L1',
-            reason: 'AwsCustomResource singleton Lambda runtime is managed by the CDK framework.',
-          },
-          {
-            id: 'AwsSolutions-IAM4',
-            reason: 'AwsCustomResource singleton Lambda requires basic execution role for CloudWatch logging.',
-          },
-        );
-        break;
-      }
-    }
 
     this.glossaryId = glossary.getResponseField('id');
   }

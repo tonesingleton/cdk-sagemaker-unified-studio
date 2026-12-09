@@ -109,6 +109,36 @@ describe('Domain', () => {
     Template.fromStack(stack).resourceCountIs('AWS::S3::Bucket', 2);
   });
 
+  test('creates cr role with datazone:* and lambda trust', () => {
+    const stack = createStack();
+    createDomain(stack);
+    Template.fromStack(stack).hasResourceProperties('AWS::IAM::Role', {
+      AssumeRolePolicyDocument: Match.objectLike({
+        Statement: Match.arrayWith([Match.objectLike({ Principal: { Service: 'lambda.amazonaws.com' } })]),
+      }),
+      Policies: Match.arrayWith([
+        Match.objectLike({
+          PolicyDocument: Match.objectLike({
+            Statement: Match.arrayWith([Match.objectLike({ Action: 'datazone:*', Resource: '*' })]),
+          }),
+        }),
+      ]),
+    });
+  });
+
+  test('registers cr role as domain user and root domain unit owner', () => {
+    const stack = createStack();
+    createDomain(stack);
+    Template.fromStack(stack).resourceCountIs('AWS::DataZone::UserProfile', 1);
+    Template.fromStack(stack).resourceCountIs('AWS::DataZone::Owner', 1);
+  });
+
+  test('exposes datazoneApiRole property', () => {
+    const stack = createStack();
+    const domain = createDomain(stack);
+    expect(domain.datazoneApiRole).toBeDefined();
+  });
+
   test('creates nested domain units with parent reference', () => {
     const stack = createStack();
     createDomain(stack, {
@@ -394,6 +424,17 @@ describe('Domain.fromAttributes', () => {
     expect(imported.blueprintPolicyGrants).toEqual([]);
   });
 
+  test('imports domain with datazoneApiRoleArn', () => {
+    const stack = createStack();
+    const imported = Domain.fromAttributes(stack, 'Imported', {
+      domainId: 'dzd-abc123',
+      domainArn: 'arn:aws:datazone:eu-central-1:123456789012:domain/dzd-abc123',
+      rootDomainUnitId: 'du-root123',
+      datazoneApiRoleArn: 'arn:aws:iam::123456789012:role/DatazoneApi',
+    });
+    expect(imported.datazoneApiRole).toBeDefined();
+  });
+
   test('does not create any CloudFormation resources', () => {
     const stack = createStack();
     Domain.fromAttributes(stack, 'Imported', {
@@ -401,6 +442,6 @@ describe('Domain.fromAttributes', () => {
       domainArn: 'arn:aws:datazone:eu-central-1:123456789012:domain/dzd-abc123',
       rootDomainUnitId: 'du-root123',
     });
-    Template.fromStack(stack).resourceCountIs('AWS::DataZone::Domain', 0);
+    expect(stack.node.children.length).toBe(1);
   });
 });

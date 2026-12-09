@@ -18,4 +18,5 @@ export const EXECUTION_ROLE_TRUST_PRINCIPALS: ReadonlyArray<string> = [
   'athena.amazonaws.com',
   'redshift.amazonaws.com',
   'emr-serverless.amazonaws.com',
+  'lambda.amazonaws.com',
 ];
